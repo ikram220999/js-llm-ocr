@@ -1,0 +1,385 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>OCR Upload</title>
+  <style>
+    body {margin:0; font-family: system-ui, sans-serif; background: #f8f9fb; color: #111;}
+    .page {max-width: 720px; margin: 0 auto; padding: 12px;}
+    .card {background: #fff; border: 1px solid #d7dce2; padding: 14px; border-radius: 4px;}
+    h1 {margin: 0; font-size: 1.3rem;}
+    p {margin: 6px 0 0; color: #525861; font-size: .93rem;}
+    label {display: block; margin-bottom: 6px; font-size: .93rem; color: #111;}
+    input[type=file], input[type=text], pre, select {width: 100%; box-sizing: border-box;}
+    select {min-width: 145px;}
+    input, select {border: 1px solid #c3c9d1; background: #fff; padding: 9px; font-size: .93rem; color: #111; border-radius: 4px;}
+    button {border: none; cursor: pointer; background: transparent; color: #0f4dbf; font-size: .92rem; padding: 0; min-width: auto; width: auto;}
+    .button-primary {background: #111827; color: #fff; padding: 11px 14px; font-size: .93rem; border-radius: 4px; width: 100%;}
+    .section {margin-top: 12px;}
+    .row {display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px;}
+    .row > * {min-width: 0;}
+    .row input[type=text] {flex: 1 1 0;}
+    .row select {flex: 0 0 auto;}
+    .row button {flex: 0 0 auto;}
+    .field-row {gap: 8px; align-items: center;}
+    .field-row input[type=text] {flex: 1 1 0; min-width: 0;}
+    .field-row select {flex: 0 0 110px;}
+    .field-row button {flex: 0 0 auto; white-space: nowrap;}
+    .children {margin-left: 12px; padding-left: 10px; border-left: 1px solid #e3e7ec; margin-top: 8px;}
+    .small-note {font-size: .82rem; color: #6b7280; margin-top: 4px;}
+    pre {background: #f3f5f8; border: 1px solid #d7dce2; padding: 10px; font-size: .9rem; overflow: auto; white-space: pre-wrap; word-break: break-word; border-radius: 4px;}
+    .preview-grid {display:grid; gap:12px; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));}
+    .preview-form {background: #fff; border: 1px solid #d7dce2; border-radius: 4px; padding: 12px;}
+    .preview-form .preview-field {display:flex; flex-direction:column; gap:6px; margin-bottom: 12px;}
+    .preview-form label {font-weight: 600; font-size: .92rem; color: #111;}
+    .preview-form input {border: 1px solid #c3c9d1; border-radius: 4px; padding: 9px; background: #fff; color: #111;}
+    .preview-form fieldset {border: 1px solid #d7dce2; border-radius: 4px; padding: 10px; margin: 0 0 12px;}
+    .preview-form legend {font-weight: 700; color: #111; margin-bottom: 8px;}
+    .preview-array .array-item {border: 1px dashed #c7ced6; border-radius: 4px; padding: 10px; margin-top: 10px;}
+    .toggle-row {align-items: center; justify-content: space-between;}
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="card">
+      <h1>OCR Upload</h1>
+      <p>Upload an image and define the structure you want in the output.</p>
+
+      <form id="uploadForm">
+        <div class="section">
+          <label for="imageFile">Image</label>
+          <input id="imageFile" name="file" type="file" accept="image/*" capture="environment" required>
+          <p class="small-note">Use your camera or pick an existing image.</p>
+        </div>
+
+        <div class="section">
+          <div class="row toggle-row">
+            <div>
+              <label>Reference structure</label>
+              <p class="small-note">Add fields and nested blocks for the output JSON.</p>
+            </div>
+            <button id="addField" type="button">Add field</button>
+          </div>
+          <div class="row" style="align-items: center; gap: 12px; margin-top: 8px;">
+            <label for="toggleFormPreview" style="display:flex; align-items:center; gap:8px; margin:0; font-size:.95rem;">
+              <input id="toggleFormPreview" type="checkbox" checked>
+              Show form preview
+            </label>
+            <span class="small-note" style="margin:0;">The preview form is built from the reference structure and populated after scanning.</span>
+          </div>
+          <div id="fields"></div>
+        </div>
+
+        <input type="hidden" name="format" id="formatInput">
+        <div class="section">
+          <button type="submit" class="button-primary">Extract text</button>
+        </div>
+      </form>
+
+      <div class="section preview-grid">
+        <div>
+          <label>Preview</label>
+          <div id="previewImage" style="min-height:140px; background:#fff; border:1px solid #d8dee5; padding:8px;"></div>
+          <pre id="formatPreview">No structure yet.</pre>
+        </div>
+        <div>
+          <label>Result</label>
+          <pre id="resultJson">No result yet.</pre>
+        </div>
+        <div>
+          <label>Form preview</label>
+          <div id="formPreview" class="preview-form">No OCR result yet.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const uploadForm = document.getElementById('uploadForm');
+    const imageFileInput = document.getElementById('imageFile');
+    const fieldsContainer = document.getElementById('fields');
+    const formatInput = document.getElementById('formatInput');
+    const previewImage = document.getElementById('previewImage');
+    const formatPreview = document.getElementById('formatPreview');
+    const resultJson = document.getElementById('resultJson');
+    const addFieldButton = document.getElementById('addField');
+    const toggleFormPreview = document.getElementById('toggleFormPreview');
+    const formPreview = document.getElementById('formPreview');
+
+    const nodes = [];
+    let lastResultData = null;
+
+    const normalizeKey = (key) => key.trim().toLowerCase().replace(/\s+/g, '_');
+
+    const buildReference = (items) => {
+      const result = {};
+      items.forEach((node) => {
+        if (!node.key) return;
+        const normalizedKey = normalizeKey(node.key);
+        if (!normalizedKey) return;
+
+        if (node.type === 'text') {
+          result[normalizedKey] = '';
+        } else if (node.type === 'object') {
+          result[normalizedKey] = buildReference(node.children);
+        } else if (node.type === 'array') {
+          result[normalizedKey] = [buildReference(node.children)];
+        }
+      });
+      return result;
+    };
+
+    const updateFormat = () => {
+      const reference = buildReference(nodes);
+      formatInput.value = JSON.stringify(reference);
+      formatPreview.textContent = Object.keys(reference).length ? JSON.stringify(reference, null, 2) : 'No structure yet.';
+      renderFormPreview(reference, lastResultData);
+    };
+
+    const createPreviewField = (key, schema, value) => {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'preview-field';
+
+      const labelEl = document.createElement('label');
+      labelEl.textContent = key;
+      wrapper.appendChild(labelEl);
+
+      const isArray = Array.isArray(schema);
+      const isObject = schema && typeof schema === 'object' && !isArray;
+
+      if (isArray) {
+        const fieldset = document.createElement('fieldset');
+        const legend = document.createElement('legend');
+        legend.textContent = `${key} (array)`;
+        fieldset.appendChild(legend);
+
+        const items = Array.isArray(value) ? value : [{}];
+        if (items.length === 0) items.push({});
+
+        items.forEach((itemValue, index) => {
+          const itemContainer = document.createElement('div');
+          itemContainer.className = 'array-item';
+
+          const itemLabel = document.createElement('div');
+          itemLabel.style.fontWeight = '600';
+          itemLabel.style.marginBottom = '8px';
+          itemLabel.textContent = `Item ${index + 1}`;
+          itemContainer.appendChild(itemLabel);
+
+          const nestedSchema = schema[0] || {};
+          Object.entries(nestedSchema).forEach(([childKey, childSchema]) => {
+            itemContainer.appendChild(createPreviewField(childKey, childSchema, itemValue?.[childKey]));
+          });
+
+          fieldset.appendChild(itemContainer);
+        });
+
+        return fieldset;
+      }
+
+      if (isObject) {
+        const fieldset = document.createElement('fieldset');
+        const legend = document.createElement('legend');
+        legend.textContent = key;
+        fieldset.appendChild(legend);
+
+        Object.entries(schema).forEach(([childKey, childSchema]) => {
+          fieldset.appendChild(createPreviewField(childKey, childSchema, value?.[childKey]));
+        });
+
+        return fieldset;
+      }
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.value = value ?? '';
+      input.placeholder = value ? '' : 'Enter value';
+      input.disabled = false;
+      wrapper.appendChild(input);
+      return wrapper;
+    };
+
+    const renderFormPreview = (reference, data) => {
+      const hasReference = Object.keys(reference).length;
+      formPreview.innerHTML = '';
+      formPreview.style.display = toggleFormPreview.checked ? 'block' : 'none';
+
+      if (!toggleFormPreview.checked) {
+        return;
+      }
+
+      if (!hasReference) {
+        formPreview.textContent = 'No structure yet.';
+        return;
+      }
+
+      if (!data) {
+        formPreview.textContent = 'No OCR result yet.';
+        return;
+      }
+
+      const formElement = document.createElement('div');
+      formElement.className = 'preview-form';
+
+      Object.entries(reference).forEach(([key, schema]) => {
+        formElement.appendChild(createPreviewField(key, schema, data?.[key]));
+      });
+
+      formPreview.appendChild(formElement);
+    };
+
+    const renderNode = (node, parentArray) => {
+      const wrapper = document.createElement('div');
+      wrapper.style.marginBottom = '12px';
+
+      const row = document.createElement('div');
+      row.className = 'row field-row';
+
+      const keyInput = document.createElement('input');
+      keyInput.type = 'text';
+      keyInput.placeholder = 'field name';
+      keyInput.value = node.key;
+      keyInput.addEventListener('input', () => {
+        node.key = keyInput.value.trim();
+        updateFormat();
+      });
+
+      const typeSelect = document.createElement('select');
+      ['text', 'object', 'array'].forEach((type) => {
+        const option = document.createElement('option');
+        option.value = type;
+        option.textContent = type;
+        if (type === node.type) option.selected = true;
+        typeSelect.append(option);
+      });
+      typeSelect.addEventListener('change', () => {
+        node.type = typeSelect.value;
+        if (node.type === 'text') node.children = [];
+        if (!node.children) node.children = [];
+        renderNodes();
+      });
+
+      const removeButton = document.createElement('button');
+      removeButton.type = 'button';
+      removeButton.textContent = 'Remove';
+      removeButton.style.background = 'transparent';
+      removeButton.style.border = 'none';
+      removeButton.style.color = '#2563eb';
+      removeButton.style.fontSize = '0.9rem';
+      removeButton.style.cursor = 'pointer';
+      removeButton.addEventListener('click', () => {
+        const index = parentArray.indexOf(node);
+        if (index >= 0) parentArray.splice(index, 1);
+        renderNodes();
+      });
+
+      row.style.display = 'flex';
+      row.style.gap = '8px';
+      row.style.alignItems = 'center';
+      row.append(keyInput, typeSelect, removeButton);
+      wrapper.append(row);
+
+      if (node.type !== 'text') {
+        const childSection = document.createElement('div');
+        childSection.className = 'children';
+
+        const childButton = document.createElement('button');
+        childButton.type = 'button';
+        childButton.textContent = node.type === 'array' ? 'Add item field' : 'Add child field';
+        childButton.style.background = 'transparent';
+        childButton.style.border = 'none';
+        childButton.style.color = '#2563eb';
+        childButton.style.fontSize = '0.9rem';
+        childButton.style.cursor = 'pointer';
+        childButton.addEventListener('click', () => {
+          node.children.push({ key: '', type: 'text', children: [] });
+          renderNodes();
+        });
+
+        childSection.style.marginLeft = '16px';
+        childSection.style.paddingLeft = '12px';
+        childSection.style.borderLeft = '1px solid #e5e7eb';
+        childSection.style.marginTop = '8px';
+
+        childSection.append(childButton);
+        node.children.forEach((child) => childSection.append(renderNode(child, node.children)));
+        wrapper.append(childSection);
+      }
+
+      return wrapper;
+    };
+
+    const renderNodes = () => {
+      fieldsContainer.innerHTML = '';
+      nodes.forEach((node) => fieldsContainer.append(renderNode(node, nodes)));
+      updateFormat();
+    };
+
+    const updateImagePreview = () => {
+      previewImage.innerHTML = '';
+      const file = imageFileInput.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = document.createElement('img');
+        img.src = reader.result;
+        img.style.maxWidth = '100%';
+        previewImage.appendChild(img);
+      };
+      reader.readAsDataURL(file);
+    };
+
+    addFieldButton.addEventListener('click', () => {
+      nodes.push({ key: '', type: 'text', children: [] });
+      renderNodes();
+    });
+
+    uploadForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!imageFileInput.files[0]) {
+        resultJson.textContent = 'Please choose an image file first.';
+        return;
+      }
+
+      updateFormat();
+      const submitButton = uploadForm.querySelector('button[type="submit"]');
+      submitButton.disabled = true;
+      submitButton.textContent = 'Extracting...';
+      resultJson.textContent = 'Uploading and extracting...';
+
+      try {
+        const formData = new FormData();
+        formData.append('file', imageFileInput.files[0]);
+        formData.append('format', formatInput.value);
+
+        const response = await fetch('/extract-text', { method: 'POST', body: formData });
+        const data = await response.json();
+        resultJson.textContent = response.ok ? JSON.stringify(data.result ?? data, null, 2) : 'Error: ' + (data.error || response.statusText);
+
+        if (response.ok) {
+          lastResultData = data.result ?? data;
+          renderFormPreview(buildReference(nodes), lastResultData);
+        } else {
+          lastResultData = null;
+          renderFormPreview(buildReference(nodes), null);
+        }
+      } catch (error) {
+        resultJson.textContent = 'Network error: ' + error.message;
+        lastResultData = null;
+        renderFormPreview(buildReference(nodes), null);
+      } finally {
+        submitButton.disabled = false;
+        submitButton.textContent = 'Extract text';
+      }
+    });
+
+    imageFileInput.addEventListener('change', updateImagePreview);
+    toggleFormPreview.addEventListener('change', () => renderFormPreview(buildReference(nodes), lastResultData));
+
+    nodes.push({ key: 'name', type: 'text', children: [] });
+    nodes.push({ key: 'items', type: 'array', children: [{ key: 'title', type: 'text', children: [] }, { key: 'value', type: 'text', children: [] }] });
+    renderNodes();
+  </script>
+</body>
+</html>
